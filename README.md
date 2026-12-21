@@ -2,7 +2,7 @@
 
 RESTful API untuk aplikasi rekrutmen internal perusahaan: data pengguna, perusahaan, kategori, lowongan kerja, lamaran, dan bookmark. Proyek ini adalah submission kelas **Belajar Fundamental Back-End dengan JavaScript** (Dicoding, Program Asah 2026).
 
-Versi 2 menambahkan **upload CV/resume berformat PDF**, **caching dengan Redis**, dan **notifikasi email asinkron lewat RabbitMQ**. Proyek ini lulus seluruh pengujian Postman resmi versi 2 dari Dicoding, baik yang wajib maupun opsional (174 request, 418 assertion).
+Versi 2 menambahkan **upload CV/resume berformat PDF**, **caching dengan Redis**, dan **notifikasi email asinkron lewat RabbitMQ**. Pengiriman email dikerjakan oleh proyek terpisah, **`openjob_consumer`**, yang berkomunikasi dengan API ini hanya melalui RabbitMQ. Proyek ini lulus seluruh pengujian Postman resmi versi 2 dari Dicoding, baik yang wajib maupun opsional (174 request, 418 assertion).
 
 > ERD di bawah adalah ERD versi 1. Versi 2 menambahkan satu tabel, `documents`, yang dijelaskan di bagian [Desain database](#desain-database).
 
@@ -39,8 +39,7 @@ Versi 2 menambahkan **upload CV/resume berformat PDF**, **caching dengan Redis**
 | [dotenv](https://github.com/motdotla/dotenv) | Membaca variabel dari file `.env` |
 | [multer](https://github.com/expressjs/multer) | Menerima upload berkas (`multipart/form-data`) |
 | [redis (node-redis)](https://github.com/redis/node-redis) | Client Redis untuk caching |
-| [amqplib](https://github.com/amqp-node/amqplib) | Client RabbitMQ (protokol AMQP) untuk producer dan consumer |
-| [Nodemailer](https://nodemailer.com/) | Mengirim email lewat SMTP dari consumer |
+| [amqplib](https://github.com/amqp-node/amqplib) | Client RabbitMQ (protokol AMQP) untuk mengirim pesan (producer) |
 | nodemon (dev) | Restart server otomatis saat kode berubah |
 
 Proyek ini memakai **ES Module** (`"type": "module"` di `package.json`), jadi sintaksnya `import`/`export`, bukan `require`.
@@ -49,7 +48,7 @@ Proyek ini memakai **ES Module** (`"type": "module"` di `package.json`), jadi si
 
 ## Cara menjalankan
 
-**Prasyarat:** Node.js, PostgreSQL, Redis, dan RabbitMQ sudah terinstal dan berjalan, serta punya akun SMTP untuk mengirim email (misalnya [Mailtrap](https://mailtrap.io/), gratis untuk pengujian).
+**Prasyarat:** Node.js, PostgreSQL, Redis, dan RabbitMQ sudah terinstal dan berjalan. Untuk notifikasi email, siapkan juga proyek `openjob_consumer` (lihat README di proyek tersebut).
 
 1. Buat user dan database di PostgreSQL:
    ```sql
@@ -78,11 +77,6 @@ Proyek ini memakai **ES Module** (`"type": "module"` di `package.json`), jadi si
    RABBITMQ_PORT=5672
    RABBITMQ_USER=guest
    RABBITMQ_PASSWORD=guest
-
-   MAIL_HOST=sandbox.smtp.mailtrap.io
-   MAIL_PORT=2525
-   MAIL_USER=username_mailtrap
-   MAIL_PASSWORD=password_mailtrap
    ```
    String acak untuk token bisa dibuat dengan:
    ```bash
@@ -93,21 +87,18 @@ Proyek ini memakai **ES Module** (`"type": "module"` di `package.json`), jadi si
    npm install
    npm run migrate up
    ```
-4. Jalankan **dua proses** di dua terminal terpisah:
+4. Jalankan API:
    ```bash
-   # terminal 1: RESTful API
    npm run start:dev
-
-   # terminal 2: consumer pengirim email
-   npm run start:consumer
    ```
+   Agar email notifikasi terkirim, jalankan juga `openjob_consumer` di terminal terpisah (`npm run start` di folder proyek tersebut).
 5. Server berjalan di `http://localhost:3000`. Berkas yang diunggah disimpan di folder `uploads/documents/` (dibuat otomatis dan tidak ikut ter-push ke Git).
 
 **Menjalankan pengujian Postman:** import collection dan environment dari Dicoding, pilih environment **OpenJob API**, lalu jalankan lewat *Run collection*. Hal yang perlu diperhatikan:
 
 - Pengujian harus dimulai dari **database dan cache yang kosong**.
 - Request **Upload Document with Valid PDF** menunjuk ke berkas di komputer pembuat soal. Buka request tersebut, lalu di tab *Body* pilih berkas PDF milikmu sendiri (maksimal 5 MB) pada field `document`.
-- Jalankan consumer sebelum pengujian agar email notifikasi benar-benar terkirim.
+- Jalankan `openjob_consumer` sebelum pengujian agar email notifikasi benar-benar terkirim.
 
 Untuk mereset database dan cache:
 
@@ -129,7 +120,6 @@ npx newman run "<file collection>.json" -e "<file environment>.json"
 |---|---|
 | `npm run start` | Menjalankan server (produksi) |
 | `npm run start:dev` | Menjalankan server dengan nodemon (development) |
-| `npm run start:consumer` | Menjalankan consumer RabbitMQ yang mengirim email notifikasi |
 | `npm run migrate up` | Menjalankan semua migration yang belum dijalankan |
 | `npm run migrate down -- N` | Membatalkan N migration terakhir |
 | `npm run migrate create nama-migration` | Membuat file migration baru (otomatis bertimestamp) |
@@ -169,22 +159,23 @@ Jika Redis mati, API **tetap berjalan** dan langsung membaca dari database (`dis
 ### 3. Notifikasi lamaran dengan RabbitMQ dan Nodemailer
 
 ```
+[openjob_api]
 Kandidat ──POST /applications──▶ API ──simpan──▶ PostgreSQL
                                   │
-                                  └─publish { application_id }──▶ queue "applications:created"
+                                  └─publish { application_id }──▶ RabbitMQ (queue "applications:created")
                                                                           │
-                                   consumer.js ◀──────────consume─────────┘
-                                       │
-                                       ├─ query: lamaran + pelamar + lowongan + perusahaan + pemilik
-                                       └─ kirim email ke PEMILIK lowongan (Nodemailer)
+[openjob_consumer]                                                        │
+                                  ┌──────────────consume──────────────────┘
+                                  ▼
+                              consumer
+                                  ├─ query: lamaran + pelamar + lowongan + perusahaan + pemilik
+                                  └─ kirim email ke PEMILIK lowongan (Nodemailer)
 ```
 
 - **Producer** (`src/mq/ProducerService.js`) mengirim pesan yang hanya berisi `application_id`, setelah lamaran berhasil disimpan. Pengiriman tidak ditunggu (*fire-and-forget*), sehingga response ke kandidat tetap cepat. Lamaran yang gagal (duplikat, lowongan tidak ada, tanpa token) tidak pernah mengirim pesan.
-- **Consumer** (`src/consumer.js`) adalah program terpisah. Ia mengambil semua data email langsung dari database: tabel `users` di-JOIN dua kali, sekali sebagai pelamar dan sekali sebagai pemilik perusahaan (`companies.owner_id`). Email berisi nama pelamar, email pelamar, dan tanggal lamaran, lalu dikirim **ke pemilik lowongan, bukan ke pelamar**.
-- Consumer menerima hingga 10 pesan sekaligus (`prefetch(10)`), sehingga data setiap lamaran **langsung diambil dari database begitu pesan masuk**, sebelum lamaran sempat dihapus.
-- Pengiriman email **diantrekan satu per satu dengan jeda** (bawaan 1,5 detik, bisa diatur lewat `MAIL_MIN_INTERVAL_MS`) karena layanan SMTP gratis seperti Mailtrap membatasi jumlah email per detik. Jika server SMTP menolak sementara (misalnya `550 Too many emails per second`), email dicoba ulang hingga 4 kali dengan jeda 2, 4, 8, lalu 16 detik.
-- Pesan di-`ack` setelah email terkirim. Jika tetap gagal (misalnya kredensial SMTP salah), pesan di-`nack` tanpa dikirim ulang agar tidak terjadi perulangan tanpa akhir. Queue dibuat `durable` dan pesan `persistent` agar tidak hilang jika RabbitMQ restart.
-- Kredensial RabbitMQ (`RABBITMQ_*`) dan SMTP (`MAIL_*`) dibaca dari environment variables.
+- **Consumer** adalah proyek terpisah, **`openjob_consumer`**, dengan `package.json` sendiri. Consumer mengambil data lamaran dari database yang sama, lalu mengirim email ke **pemilik lowongan** (bukan ke pelamar) berisi nama pelamar, email pelamar, dan tanggal lamaran. Detailnya ada di README proyek tersebut.
+- Nama queue (`applications:created`, di `src/config/rabbitmq.js`) harus sama persis di kedua proyek, karena hanya itu "kontrak" di antara keduanya.
+- Kredensial RabbitMQ (`RABBITMQ_*`) dibaca dari environment variables.
 
 ---
 
@@ -195,12 +186,10 @@ openjob-api/
 ├── migrations/              # struktur tabel, satu file per perubahan
 ├── src/
 │   ├── server.js            # entry point API: baca .env, nyalakan server
-│   ├── consumer.js          # entry point consumer RabbitMQ (program terpisah)
 │   ├── app.js               # merakit service, controller, route, middleware
 │   ├── cache/               # CacheService (Redis) dan daftar key cache
 │   ├── config/rabbitmq.js   # nama queue dan URL koneksi RabbitMQ
 │   ├── mq/                  # ProducerService (mengirim pesan ke RabbitMQ)
-│   ├── consumer/            # query data notifikasi dan pengirim email
 │   ├── db/pool.js           # koneksi ke PostgreSQL
 │   ├── exceptions/          # kelas error custom
 │   ├── middlewares/         # auth, validate, upload (multer), errorHandler

@@ -1,4 +1,5 @@
-// Konfigurasi RabbitMQ yang dipakai bersama oleh producer (API) dan consumer.
+// Konfigurasi RabbitMQ untuk producer. Nama queue HARUS sama persis dengan
+// yang dipakai proyek openjob_consumer.
 export const APPLICATION_CREATED_QUEUE = 'applications:created';
 
 export const getAmqpUrl = () => {
