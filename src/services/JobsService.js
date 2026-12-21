@@ -12,6 +12,15 @@ const SELECT_JOBS = `
   JOIN companies c ON c.id = j.company_id
   JOIN categories cat ON cat.id = j.category_id`;
 
+// Versi ringkas untuk endpoint daftar (13 field): tanpa description dan timestamp.
+const SELECT_JOB_LIST = `
+  SELECT j.id, j.company_id, c.name AS company_name, j.category_id, cat.name AS category_name,
+         j.title, j.job_type, j.experience_level, j.location_type, j.location_city,
+         j.salary_min, j.salary_max, j.status
+  FROM jobs j
+  JOIN companies c ON c.id = j.company_id
+  JOIN categories cat ON cat.id = j.category_id`;
+
 const JOB_COLUMNS = [
   'company_id', 'category_id', 'title', 'description', 'job_type', 'experience_level',
   'location_type', 'location_city', 'salary_min', 'salary_max', 'is_salary_visible', 'status',
@@ -56,7 +65,7 @@ export default class JobsService {
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const result = await pool.query({
-      text: `${SELECT_JOBS} ${where} ORDER BY j.created_at DESC`,
+      text: `${SELECT_JOB_LIST} ${where} ORDER BY j.created_at DESC`,
       values,
     });
     return result.rows;
@@ -64,7 +73,7 @@ export default class JobsService {
 
   async getJobsByCompanyId(companyId) {
     const result = await pool.query({
-      text: `${SELECT_JOBS} WHERE j.company_id = $1 ORDER BY j.created_at DESC`,
+      text: `${SELECT_JOB_LIST} WHERE j.company_id = $1 ORDER BY j.created_at DESC`,
       values: [companyId],
     });
     return result.rows;
@@ -72,7 +81,7 @@ export default class JobsService {
 
   async getJobsByCategoryId(categoryId) {
     const result = await pool.query({
-      text: `${SELECT_JOBS} WHERE j.category_id = $1 ORDER BY j.created_at DESC`,
+      text: `${SELECT_JOB_LIST} WHERE j.category_id = $1 ORDER BY j.created_at DESC`,
       values: [categoryId],
     });
     return result.rows;

@@ -1,8 +1,10 @@
-# OpenJob RESTful API versi 1
+# OpenJob RESTful API versi 2
 
 RESTful API untuk aplikasi rekrutmen internal perusahaan: data pengguna, perusahaan, kategori, lowongan kerja, lamaran, dan bookmark. Proyek ini adalah submission kelas **Belajar Fundamental Back-End dengan JavaScript** (Dicoding, Program Asah 2026).
 
-Proyek ini lulus seluruh pengujian Postman resmi dari Dicoding, baik yang wajib maupun opsional (113 request, 296 assertion).
+Versi 2 menambahkan **upload CV/resume berformat PDF**, **caching dengan Redis**, dan **notifikasi email asinkron lewat RabbitMQ**. Proyek ini lulus seluruh pengujian Postman resmi versi 2 dari Dicoding, baik yang wajib maupun opsional (174 request, 418 assertion).
+
+> ERD di bawah adalah ERD versi 1. Versi 2 menambahkan satu tabel, `documents`, yang dijelaskan di bagian [Desain database](#desain-database).
 
 ![ERD OpenJob](./ERD-OpenJob-versi-1.png)
 
@@ -12,13 +14,14 @@ Proyek ini lulus seluruh pengujian Postman resmi dari Dicoding, baik yang wajib 
 
 1. [Tech stack](#tech-stack)
 2. [Cara menjalankan](#cara-menjalankan)
-3. [Struktur proyek dan fungsi tiap bagian](#struktur-proyek-dan-fungsi-tiap-bagian)
-4. [Alur sebuah request](#alur-sebuah-request)
-5. [Daftar endpoint](#daftar-endpoint)
-6. [Desain database](#desain-database)
-7. [Apa yang saya pelajari](#apa-yang-saya-pelajari)
-8. [Keputusan desain](#keputusan-desain)
-9. [Ide pengembangan berikutnya](#ide-pengembangan-berikutnya)
+3. [Fitur versi 2](#fitur-versi-2)
+4. [Struktur proyek dan fungsi tiap bagian](#struktur-proyek-dan-fungsi-tiap-bagian)
+5. [Alur sebuah request](#alur-sebuah-request)
+6. [Daftar endpoint](#daftar-endpoint)
+7. [Desain database](#desain-database)
+8. [Apa yang saya pelajari](#apa-yang-saya-pelajari)
+9. [Keputusan desain](#keputusan-desain)
+10. [Ide pengembangan berikutnya](#ide-pengembangan-berikutnya)
 
 ---
 
@@ -34,6 +37,10 @@ Proyek ini lulus seluruh pengujian Postman resmi dari Dicoding, baik yang wajib 
 | [bcrypt](https://github.com/kelektiv/node.bcrypt.js) | Hashing password |
 | [nanoid](https://github.com/ai/nanoid) | Membuat id unik, misalnya `user-xxxx` |
 | [dotenv](https://github.com/motdotla/dotenv) | Membaca variabel dari file `.env` |
+| [multer](https://github.com/expressjs/multer) | Menerima upload berkas (`multipart/form-data`) |
+| [redis (node-redis)](https://github.com/redis/node-redis) | Client Redis untuk caching |
+| [amqplib](https://github.com/amqp-node/amqplib) | Client RabbitMQ (protokol AMQP) untuk producer dan consumer |
+| [Nodemailer](https://nodemailer.com/) | Mengirim email lewat SMTP dari consumer |
 | nodemon (dev) | Restart server otomatis saat kode berubah |
 
 Proyek ini memakai **ES Module** (`"type": "module"` di `package.json`), jadi sintaksnya `import`/`export`, bukan `require`.
@@ -42,7 +49,7 @@ Proyek ini memakai **ES Module** (`"type": "module"` di `package.json`), jadi si
 
 ## Cara menjalankan
 
-**Prasyarat:** Node.js dan PostgreSQL sudah terinstal.
+**Prasyarat:** Node.js, PostgreSQL, Redis, dan RabbitMQ sudah terinstal dan berjalan, serta punya akun SMTP untuk mengirim email (misalnya [Mailtrap](https://mailtrap.io/), gratis untuk pengujian).
 
 1. Buat user dan database di PostgreSQL:
    ```sql
@@ -63,24 +70,51 @@ Proyek ini memakai **ES Module** (`"type": "module"` di `package.json`), jadi si
    ACCESS_TOKEN_KEY=string_acak_panjang
    REFRESH_TOKEN_KEY=string_acak_panjang_lainnya
    ACCESS_TOKEN_AGE=10800
+
+   REDIS_HOST=localhost
+   REDIS_PORT=6379
+
+   RABBITMQ_HOST=localhost
+   RABBITMQ_PORT=5672
+   RABBITMQ_USER=guest
+   RABBITMQ_PASSWORD=guest
+
+   MAIL_HOST=sandbox.smtp.mailtrap.io
+   MAIL_PORT=2525
+   MAIL_USER=username_mailtrap
+   MAIL_PASSWORD=password_mailtrap
    ```
    String acak untuk token bisa dibuat dengan:
    ```bash
    node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
    ```
-3. Instal dependency, buat tabel, lalu jalankan server:
+3. Instal dependency dan buat tabel:
    ```bash
    npm install
    npm run migrate up
-   npm run start:dev
    ```
-4. Server berjalan di `http://localhost:3000`.
+4. Jalankan **dua proses** di dua terminal terpisah:
+   ```bash
+   # terminal 1: RESTful API
+   npm run start:dev
 
-**Menjalankan pengujian Postman:** import collection dan environment dari Dicoding, pilih environment **OpenJob API**, lalu jalankan lewat *Run collection*. Pengujian harus dimulai dari database kosong. Untuk mereset database:
+   # terminal 2: consumer pengirim email
+   npm run start:consumer
+   ```
+5. Server berjalan di `http://localhost:3000`. Berkas yang diunggah disimpan di folder `uploads/documents/` (dibuat otomatis dan tidak ikut ter-push ke Git).
+
+**Menjalankan pengujian Postman:** import collection dan environment dari Dicoding, pilih environment **OpenJob API**, lalu jalankan lewat *Run collection*. Hal yang perlu diperhatikan:
+
+- Pengujian harus dimulai dari **database dan cache yang kosong**.
+- Request **Upload Document with Valid PDF** menunjuk ke berkas di komputer pembuat soal. Buka request tersebut, lalu di tab *Body* pilih berkas PDF milikmu sendiri (maksimal 5 MB) pada field `document`.
+- Jalankan consumer sebelum pengujian agar email notifikasi benar-benar terkirim.
+
+Untuk mereset database dan cache:
 
 ```bash
-npm run migrate down -- 7
+npm run migrate down -- 8
 npm run migrate up
+redis-cli flushall
 ```
 
 Pengujian juga bisa dijalankan dari terminal dengan Newman:
@@ -95,9 +129,60 @@ npx newman run "<file collection>.json" -e "<file environment>.json"
 |---|---|
 | `npm run start` | Menjalankan server (produksi) |
 | `npm run start:dev` | Menjalankan server dengan nodemon (development) |
+| `npm run start:consumer` | Menjalankan consumer RabbitMQ yang mengirim email notifikasi |
 | `npm run migrate up` | Menjalankan semua migration yang belum dijalankan |
 | `npm run migrate down -- N` | Membatalkan N migration terakhir |
 | `npm run migrate create nama-migration` | Membuat file migration baru (otomatis bertimestamp) |
+
+---
+
+## Fitur versi 2
+
+### 1. Upload dokumen PDF (multer)
+
+- Endpoint `POST /documents` menerima `multipart/form-data` dengan field `document`.
+- Validasi berlapis:
+  1. **Ukuran** maksimal 5 MB lewat `limits.fileSize` multer. Berkas yang lebih besar ditolak dengan **413 Payload Too Large**.
+  2. **MIME type dan ekstensi** dicek di `fileFilter` sebelum berkas ditulis ke disk: harus `application/pdf` dan berakhiran `.pdf`.
+  3. **Isi berkas** dicek setelah tersimpan: berkas PDF asli selalu diawali byte `%PDF-` (*magic bytes*). Header MIME dari client bisa dipalsukan, jadi pemeriksaan ini mencegah berkas lain yang hanya diberi nama `.pdf`. Berkas yang gagal langsung dihapus dari disk.
+- Nama berkas di disk dibuat oleh server (`<timestamp>-<nanoid>.pdf`), sedangkan nama aslinya disimpan di tabel `documents`.
+- `GET /documents/:id` mengirim berkas dengan `Content-Type: application/pdf` dan `Content-Disposition: inline`, sehingga PDF langsung tampil di browser.
+- Hanya pengunggah yang boleh menghapus dokumennya (403 untuk user lain). Menghapus dokumen juga menghapus berkasnya dari disk.
+
+### 2. Caching dengan Redis
+
+Pola yang dipakai adalah **cache-aside**: cek cache dulu; jika tidak ada, ambil dari database lalu simpan ke cache selama **1 jam**. Setiap response dari endpoint yang di-cache membawa header `X-Data-Source` bernilai `cache` atau `database`.
+
+| Endpoint yang di-cache | Key Redis | Cache dihapus saat |
+|---|---|---|
+| `GET /companies/:id` | `companies:<id>` | perusahaan dibuat, diubah, atau dihapus |
+| `GET /users/:id` | `users:<id>` | data user berubah (belum ada endpoint ubah user) |
+| `GET /applications/:id` | `applications:<id>` | lamaran diubah atau dihapus |
+| `GET /applications/user/:userId` | `applications:user:<userId>` | lamaran dibuat, diubah, atau dihapus |
+| `GET /applications/job/:jobId` | `applications:job:<jobId>` | lamaran dibuat, diubah, atau dihapus |
+| `GET /bookmarks` | `bookmarks:user:<userId>` | bookmark ditambah atau dihapus |
+
+Nama key dikumpulkan di `cacheKeys` (`src/cache/CacheService.js`) agar tempat menyimpan dan tempat menghapus cache tidak mungkin salah ketik.
+
+Jika Redis mati, API **tetap berjalan** dan langsung membaca dari database (`disableOfflineQueue` membuat perintah Redis langsung gagal alih-alih menunggu). Cache bersifat mempercepat, bukan syarat agar API berfungsi.
+
+### 3. Notifikasi lamaran dengan RabbitMQ dan Nodemailer
+
+```
+Kandidat ──POST /applications──▶ API ──simpan──▶ PostgreSQL
+                                  │
+                                  └─publish { application_id }──▶ queue "applications:created"
+                                                                          │
+                                   consumer.js ◀──────────consume─────────┘
+                                       │
+                                       ├─ query: lamaran + pelamar + lowongan + perusahaan + pemilik
+                                       └─ kirim email ke PEMILIK lowongan (Nodemailer)
+```
+
+- **Producer** (`src/mq/ProducerService.js`) mengirim pesan yang hanya berisi `application_id`, setelah lamaran berhasil disimpan. Pengiriman tidak ditunggu (*fire-and-forget*), sehingga response ke kandidat tetap cepat. Lamaran yang gagal (duplikat, lowongan tidak ada, tanpa token) tidak pernah mengirim pesan.
+- **Consumer** (`src/consumer.js`) adalah program terpisah. Ia mengambil semua data email langsung dari database: tabel `users` di-JOIN dua kali, sekali sebagai pelamar dan sekali sebagai pemilik perusahaan (`companies.owner_id`). Email berisi nama pelamar, email pelamar, dan tanggal lamaran, lalu dikirim **ke pemilik lowongan, bukan ke pelamar**.
+- Pesan di-`ack` setelah email terkirim. Jika gagal, pesan di-`nack` tanpa dikirim ulang agar tidak terjadi perulangan tanpa akhir. Queue dibuat `durable` dan pesan `persistent` agar tidak hilang jika RabbitMQ restart.
+- Kredensial RabbitMQ (`RABBITMQ_*`) dan SMTP (`MAIL_*`) dibaca dari environment variables.
 
 ---
 
@@ -107,17 +192,23 @@ npx newman run "<file collection>.json" -e "<file environment>.json"
 openjob-api/
 ├── migrations/              # struktur tabel, satu file per perubahan
 ├── src/
-│   ├── server.js            # entry point: baca .env, nyalakan server
+│   ├── server.js            # entry point API: baca .env, nyalakan server
+│   ├── consumer.js          # entry point consumer RabbitMQ (program terpisah)
 │   ├── app.js               # merakit service, controller, route, middleware
+│   ├── cache/               # CacheService (Redis) dan daftar key cache
+│   ├── config/rabbitmq.js   # nama queue dan URL koneksi RabbitMQ
+│   ├── mq/                  # ProducerService (mengirim pesan ke RabbitMQ)
+│   ├── consumer/            # query data notifikasi dan pengirim email
 │   ├── db/pool.js           # koneksi ke PostgreSQL
 │   ├── exceptions/          # kelas error custom
-│   ├── middlewares/         # auth, validate, errorHandler
+│   ├── middlewares/         # auth, validate, upload (multer), errorHandler
 │   ├── validator/           # schema Joi per resource
 │   ├── routes/              # daftar endpoint per resource
 │   ├── controllers/         # menerima request, mengirim response
 │   ├── services/            # query ke database
 │   ├── tokenize/            # membuat dan memverifikasi JWT
 │   └── utils/response.js    # helper format response success/failed
+├── uploads/documents/       # berkas PDF hasil upload (tidak di-commit)
 ├── ERD-OpenJob-versi-1.png
 ├── .env.example
 └── package.json
@@ -247,6 +338,15 @@ Kalau di langkah mana pun terjadi `throw`, Express langsung melompat ke **errorH
 | DELETE | `/jobs/:jobId/bookmark` | 🔒 | Hapus bookmark |
 | GET | `/bookmarks` | 🔒 | Semua bookmark user yang login |
 
+### Documents
+
+| Method | Path | Akses | Fungsi |
+|---|---|---|---|
+| POST | `/documents` | 🔒 | Unggah CV/resume PDF (field `document`, maks. 5 MB) |
+| GET | `/documents` | 🔓 | Daftar dokumen |
+| GET | `/documents/:id` | 🔓 | Menampilkan berkas PDF |
+| DELETE | `/documents/:id` | 🔒 | Hapus dokumen (hanya pengunggah) |
+
 ### Applications (semua 🔒)
 
 | Method | Path | Fungsi |
@@ -289,7 +389,7 @@ Wajib: `company_id`, `category_id`, `title`. Nilai yang diterima:
 
 ## Desain database
 
-Ada 7 tabel, masing-masing dibuat oleh satu file migration:
+Ada 8 tabel, masing-masing dibuat oleh satu file migration:
 
 | Tabel | Isi | Relasi |
 |---|---|---|
@@ -300,6 +400,7 @@ Ada 7 tabel, masing-masing dibuat oleh satu file migration:
 | `jobs` | lowongan kerja | milik satu company dan satu category |
 | `applications` | lamaran | menghubungkan users dan jobs |
 | `bookmarks` | lowongan yang disimpan | menghubungkan users dan jobs |
+| `documents` *(v2)* | metadata berkas PDF: nama di disk, nama asli, MIME type, ukuran | milik satu user (`user_id`) |
 
 `applications` dan `bookmarks` adalah **tabel penghubung** untuk relasi many-to-many: satu user bisa melamar banyak lowongan, dan satu lowongan bisa dilamar banyak user.
 
@@ -394,6 +495,9 @@ Beberapa hal tidak diatur oleh spesifikasi Dicoding, jadi saya memutuskannya sen
 - **Perusahaan menyimpan `owner_id`**, yaitu user yang membuatnya.
 - **Id dibuat dengan nanoid dan prefix** (`user-`, `job-`, dst.), sehingga dari id saja sudah terlihat jenis datanya.
 - **Response detail dan list ikut menyertakan data relasi** (misalnya `company_name` di lowongan, `job_title` di lamaran) agar client tidak perlu request tambahan.
+- **Endpoint daftar mengembalikan versi ringkas**, sedangkan endpoint detail mengembalikan data lengkap. Contohnya, `GET /jobs` tidak menyertakan `description` dan timestamp, sedangkan `GET /jobs/:id` menyertakannya.
+- **Setiap refresh token unik** berkat klaim `jti` (`jwtid`). Di versi 1, dua login dalam detik yang sama menghasilkan token identik sehingga login kedua gagal karena bentrok dengan primary key tabel `authentications`.
+- **Redis dan RabbitMQ tidak menjadi titik gagal API.** Jika Redis mati, API membaca langsung dari database. Jika RabbitMQ mati, lamaran tetap tersimpan dan kegagalan pengiriman pesan dicatat di log.
 
 ---
 
@@ -404,5 +508,6 @@ Beberapa hal tidak diatur oleh spesifikasi Dicoding, jadi saya memutuskannya sen
 - Unit test dan integration test dengan Jest atau `node:test`.
 - Middleware keamanan dan logging: `helmet`, `cors`, `morgan`, dan rate limiting untuk endpoint login.
 - Dokumentasi interaktif dengan OpenAPI/Swagger.
-- Deploy ke cloud dengan database Amazon RDS.
-# asah-openjob-api
+- Deploy ke cloud: Amazon RDS (database), Amazon S3 (berkas PDF), Amazon ElastiCache (Redis), dan Amazon MQ (RabbitMQ).
+- Outbox pattern agar notifikasi lamaran tetap terkirim walaupun RabbitMQ sempat mati saat lamaran dibuat.
+- Dead letter queue untuk menampung pesan yang gagal diproses consumer.

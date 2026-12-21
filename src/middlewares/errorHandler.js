@@ -1,3 +1,4 @@
+import multer from 'multer';
 import { ClientError } from '../exceptions/index.js';
 import { failed } from '../utils/response.js';
 
@@ -5,6 +6,14 @@ import { failed } from '../utils/response.js';
 const errorHandler = (err, req, res, next) => {
   if (err instanceof ClientError) {
     return failed(res, err.statusCode, err.message);
+  }
+
+  // error dari multer saat memproses upload berkas
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return failed(res, 413, 'Ukuran berkas terlalu besar. Maksimal 5 MB');
+    }
+    return failed(res, 400, `Upload berkas gagal: ${err.message}`);
   }
 
   // body JSON tidak bisa di-parse oleh express.json()

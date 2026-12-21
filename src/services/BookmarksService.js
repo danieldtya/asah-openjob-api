@@ -2,12 +2,18 @@ import { nanoid } from 'nanoid';
 import pool from '../db/pool.js';
 import { InvariantError, NotFoundError } from '../exceptions/index.js';
 
+// 18 field: data bookmark + detail lowongan yang disimpan, agar client bisa
+// menampilkan daftar bookmark tanpa request tambahan ke /jobs/:id
 const SELECT_BOOKMARKS = `
-  SELECT b.id, b.user_id, b.job_id, j.title AS job_title, c.name AS company_name,
-         j.location_type, j.location_city, j.status AS job_status, b.created_at
+  SELECT b.id, b.user_id, b.job_id, b.created_at,
+         j.title AS job_title, j.description AS job_description, j.job_type,
+         j.experience_level, j.location_type, j.location_city,
+         j.salary_min, j.salary_max, j.is_salary_visible, j.status AS job_status,
+         j.company_id, c.name AS company_name, j.category_id, cat.name AS category_name
   FROM bookmarks b
   JOIN jobs j ON j.id = b.job_id
-  JOIN companies c ON c.id = j.company_id`;
+  JOIN companies c ON c.id = j.company_id
+  JOIN categories cat ON cat.id = j.category_id`;
 
 export default class BookmarksService {
   constructor(jobsService) {

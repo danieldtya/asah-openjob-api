@@ -13,7 +13,7 @@ export default class ProfileController {
   };
 
   getProfileApplications = async (req, res) => {
-    const applications = await this._applicationsService.getApplicationsByUserId(req.user.id);
+    const applications = await this._applicationsService.getProfileApplications(req.user.id);
     return success(res, { data: { applications } });
   };
 

@@ -1,12 +1,15 @@
+import { cacheKeys } from '../cache/CacheService.js';
 import { success } from '../utils/response.js';
 
 export default class BookmarksController {
-  constructor(bookmarksService) {
+  constructor(bookmarksService, cacheService) {
     this._service = bookmarksService;
+    this._cache = cacheService;
   }
 
   postBookmark = async (req, res) => {
     const id = await this._service.addBookmark(req.user.id, req.params.jobId);
+    await this._cache.delete(cacheKeys.bookmarksByUser(req.user.id));
     return success(res, { statusCode: 201, message: 'Bookmark berhasil ditambahkan', data: { id } });
   };
 
@@ -17,12 +20,18 @@ export default class BookmarksController {
   };
 
   getBookmarks = async (req, res) => {
-    const bookmarks = await this._service.getBookmarksByUserId(req.user.id);
-    return success(res, { data: { bookmarks } });
+    const userId = req.user.id;
+    const { data, source } = await this._cache.getOrSet(
+      cacheKeys.bookmarksByUser(userId),
+      () => this._service.getBookmarksByUserId(userId),
+    );
+    res.set('X-Data-Source', source);
+    return success(res, { data: { bookmarks: data } });
   };
 
   deleteBookmark = async (req, res) => {
     await this._service.deleteBookmark(req.user.id, req.params.jobId);
+    await this._cache.delete(cacheKeys.bookmarksByUser(req.user.id));
     return success(res, { message: 'Bookmark berhasil dihapus' });
   };
 }

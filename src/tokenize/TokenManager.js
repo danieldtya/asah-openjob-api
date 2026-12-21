@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import { nanoid } from 'nanoid';
 import { InvariantError } from '../exceptions/index.js';
 
 const TokenManager = {
@@ -6,7 +7,12 @@ const TokenManager = {
     expiresIn: Number(process.env.ACCESS_TOKEN_AGE) || 3 * 60 * 60, // 3 jam
   }),
 
-  generateRefreshToken: (payload) => jwt.sign(payload, process.env.REFRESH_TOKEN_KEY),
+  // jwtid (klaim "jti") membuat setiap refresh token unik. Tanpa ini, dua login
+  // di detik yang sama menghasilkan token identik dan bentrok dengan primary key
+  // tabel authentications.
+  generateRefreshToken: (payload) => jwt.sign(payload, process.env.REFRESH_TOKEN_KEY, {
+    jwtid: nanoid(16),
+  }),
 
   verifyAccessToken: (token) => jwt.verify(token, process.env.ACCESS_TOKEN_KEY),
 

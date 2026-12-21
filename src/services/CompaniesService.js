@@ -14,7 +14,8 @@ export default class CompaniesService {
 
   async getCompanies() {
     const result = await pool.query(
-      'SELECT id, owner_id, name, location, description, created_at, updated_at FROM companies ORDER BY created_at',
+      // daftar: 6 field ringkas; detail (getCompanyById) tetap lengkap
+      'SELECT id, owner_id, name, location, description, created_at FROM companies ORDER BY created_at',
     );
     return result.rows;
   }
