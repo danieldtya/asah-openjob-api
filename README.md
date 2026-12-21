@@ -181,7 +181,9 @@ Kandidat ──POST /applications──▶ API ──simpan──▶ PostgreSQL
 
 - **Producer** (`src/mq/ProducerService.js`) mengirim pesan yang hanya berisi `application_id`, setelah lamaran berhasil disimpan. Pengiriman tidak ditunggu (*fire-and-forget*), sehingga response ke kandidat tetap cepat. Lamaran yang gagal (duplikat, lowongan tidak ada, tanpa token) tidak pernah mengirim pesan.
 - **Consumer** (`src/consumer.js`) adalah program terpisah. Ia mengambil semua data email langsung dari database: tabel `users` di-JOIN dua kali, sekali sebagai pelamar dan sekali sebagai pemilik perusahaan (`companies.owner_id`). Email berisi nama pelamar, email pelamar, dan tanggal lamaran, lalu dikirim **ke pemilik lowongan, bukan ke pelamar**.
-- Pesan di-`ack` setelah email terkirim. Jika gagal, pesan di-`nack` tanpa dikirim ulang agar tidak terjadi perulangan tanpa akhir. Queue dibuat `durable` dan pesan `persistent` agar tidak hilang jika RabbitMQ restart.
+- Consumer menerima hingga 10 pesan sekaligus (`prefetch(10)`), sehingga data setiap lamaran **langsung diambil dari database begitu pesan masuk**, sebelum lamaran sempat dihapus.
+- Pengiriman email **diantrekan satu per satu dengan jeda** (bawaan 1,5 detik, bisa diatur lewat `MAIL_MIN_INTERVAL_MS`) karena layanan SMTP gratis seperti Mailtrap membatasi jumlah email per detik. Jika server SMTP menolak sementara (misalnya `550 Too many emails per second`), email dicoba ulang hingga 4 kali dengan jeda 2, 4, 8, lalu 16 detik.
+- Pesan di-`ack` setelah email terkirim. Jika tetap gagal (misalnya kredensial SMTP salah), pesan di-`nack` tanpa dikirim ulang agar tidak terjadi perulangan tanpa akhir. Queue dibuat `durable` dan pesan `persistent` agar tidak hilang jika RabbitMQ restart.
 - Kredensial RabbitMQ (`RABBITMQ_*`) dan SMTP (`MAIL_*`) dibaca dari environment variables.
 
 ---

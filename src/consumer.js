@@ -20,8 +20,10 @@ const init = async () => {
   channel.on('error', (error) => console.error('[RabbitMQ] channel error:', error.message));
 
   await channel.assertQueue(APPLICATION_CREATED_QUEUE, { durable: true });
-  // proses satu pesan dalam satu waktu; pesan berikutnya menunggu ack
-  await channel.prefetch(1);
+  // Terima hingga 10 pesan sekaligus agar data setiap lamaran langsung diambil
+  // dari database begitu pesan masuk (sebelum lamaran sempat dihapus). Pengiriman
+  // emailnya sendiri tetap diantrekan satu per satu oleh MailSender.
+  await channel.prefetch(10);
 
   await channel.consume(APPLICATION_CREATED_QUEUE, async (message) => {
     if (message === null) return; // consumer dibatalkan oleh server
@@ -39,16 +41,9 @@ const init = async () => {
   console.log(`[Consumer] menunggu pesan pada queue "${APPLICATION_CREATED_QUEUE}"`);
 };
 
-// init().catch((error) => {
-//   console.error('[Consumer] gagal dijalankan:', error.message);
-//   process.exit(1);
-// });
 init().catch((error) => {
   // AggregateError (misalnya ECONNREFUSED ke ::1 dan 127.0.0.1) punya message kosong
-  const detail =
-    error.message ||
-    error.code ||
-    error.errors?.map((e) => e.message).join("; ");
-  console.error("[Consumer] gagal dijalankan:", detail);
+  const detail = error.message || error.code || error.errors?.map((e) => e.message).join('; ');
+  console.error('[Consumer] gagal dijalankan:', detail);
   process.exit(1);
 });

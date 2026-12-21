@@ -1,5 +1,17 @@
 import nodemailer from 'nodemailer';
 
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+// Jeda minimum antar-email. Layanan SMTP gratis (misalnya Mailtrap) membatasi
+// jumlah email per detik, jadi email dikirim satu per satu dengan jeda.
+const MIN_INTERVAL_MS = Number(process.env.MAIL_MIN_INTERVAL_MS) || 1500;
+const MAX_RETRIES = 4;
+
+// Error sementara yang layak dicoba ulang: batas kecepatan dan gangguan sementara
+// (kode SMTP 421/450/451). Error lain (misalnya login salah) tidak dicoba ulang.
+const isRetryable = (error) => [421, 450, 451].includes(error.responseCode)
+  || /too many|rate limit/i.test(error.message);
+
 const formatDate = (date) => new Date(date).toLocaleString('id-ID', {
   dateStyle: 'long',
   timeStyle: 'short',
@@ -24,9 +36,35 @@ export default class MailSender {
       },
     });
     this._from = process.env.MAIL_FROM || 'OpenJob <no-reply@openjob.app>';
+
+    // antrean pengiriman: setiap email menunggu email sebelumnya selesai + jeda
+    this._queue = Promise.resolve();
+  }
+
+  async _sendWithRetry(mail) {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await this._transporter.sendMail(mail);
+      } catch (error) {
+        if (attempt > MAX_RETRIES || !isRetryable(error)) throw error;
+
+        const delay = 2000 * 2 ** (attempt - 1); // 2, 4, 8, 16 detik
+        console.warn(`[Mail] ditolak sementara oleh server SMTP (percobaan ${attempt}), coba lagi dalam ${delay / 1000} detik`);
+        await sleep(delay);
+      }
+    }
   }
 
   sendApplicationNotification(detail) {
+    const mail = this._buildApplicationMail(detail);
+
+    const task = this._queue.then(() => this._sendWithRetry(mail));
+    // email berikutnya tetap jalan walaupun email ini gagal, setelah jeda
+    this._queue = task.catch(() => {}).then(() => sleep(MIN_INTERVAL_MS));
+    return task;
+  }
+
+  _buildApplicationMail(detail) {
     const appliedAt = formatDate(detail.applied_at);
 
     const text = [
@@ -53,12 +91,12 @@ export default class MailSender {
       </table>
       <p>Salam,<br>Tim OpenJob</p>`;
 
-    return this._transporter.sendMail({
+    return {
       from: this._from,
       to: detail.owner_email, // dikirim ke pemilik lowongan, bukan ke pelamar
       subject: `Lamaran baru: ${detail.job_title}`,
       text,
       html,
-    });
+    };
   }
 }
